@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Hand Mouse Controller</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #fff; text-align: center; padding: 12px; }
+    video { width: 100%; max-width: 320px; border-radius: 8px; transform: scaleX(-1); background: #222; }
+    button { margin-top: 10px; padding: 8px 16px; border: none; border-radius: 6px; background: #0ea5e9; color: #fff; font-weight: bold; cursor: pointer; }
+    .status { margin-top: 8px; font-size: 13px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <h3>Hand Mouse Bridge</h3>
+  <video id="vid" autoplay playsinline></video>
+  <br>
+  <button id="toggle">Start Camera</button>
+  <div class="status" id="status">Idle — Keep this window open</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script>
+    const vid = document.getElementById('vid');
+    const statusEl = document.getElementById('status');
+    const toggleBtn = document.getElementById('toggle');
+    let stream = null, active = false, hands = null;
+
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+    async function start() {
+      if (active) {
+        active = false;
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        toggleBtn.textContent = 'Start Camera';
+        statusEl.textContent = 'Stopped';
+        return;
+      }
+
+      statusEl.textContent = 'Loading MediaPipe...';
+      if (!hands) {
+        hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+        hands.onResults(res => {
+          if (!active || !window.opener) return;
+          if (!res.multiHandLandmarks || !res.multiHandLandmarks[0]) {
+            window.opener.postMessage({ type: 'hm', active: false }, '*');
+            return;
+          }
+          const lm = res.multiHandLandmarks[0];
+          const thumb = lm[4];
+          const thr = 0.045;
+          const pL = dist(thumb, lm[8]) < thr;
+          const pM = dist(thumb, lm[12]) < thr && !pL;
+          const pR = dist(thumb, lm[16]) < thr && !pL && !pM;
+          const pS = dist(thumb, lm[20]) < thr && !pL && !pM && !pR;
+
+          window.opener.postMessage({
+            type: 'hm',
+            active: true,
+            x: 1 - lm[8].x,
+            y: lm[8].y,
+            pL, pM, pR, pS
+          }, '*');
+        });
+      }
+
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
+      vid.srcObject = stream;
+      await vid.play();
+      active = true;
+      toggleBtn.textContent = 'Stop Camera';
+      statusEl.textContent = 'Tracking & sending to main tab';
+
+      const loop = async () => {
+        if (!active) return;
+        if (vid.readyState >= 2) await hands.send({ image: vid });
+        requestAnimationFrame(loop);
+      };
+      loop();
+    }
+
+    toggleBtn.onclick = start;
+  </script>
+</body>
+</html>
